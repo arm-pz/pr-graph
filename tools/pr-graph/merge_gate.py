@@ -8,12 +8,16 @@ A PR passes only if ALL of these hold for its current head:
   1. The review report is for this PR, head SHA, base branch and base SHA, and has no CRITICAL or HIGH finding.
   2. Every commit-status context succeeded, every check run on the head has finished, none failed, and the configured required checks succeeded.
   3. GitHub says the PR merges cleanly into its base.
-  4. It has no `hold`, `hands-off`, or `needs-owner` label.
+  4. It has no `hold`, `hands-off`, `needs-owner` or `needs-redesign` label.
   5. Its diff touches no protected path (CI, agent and gate config). Those always go to a human.
   6. GitHub listed every changed file, so check 5 saw the whole diff.
 
 A draft PR that passes everything else is marked ready, then merged (with --merge).
 The merge pins `sha` to the reviewed head, so a push after the review makes GitHub refuse it.
+
+Every blocking finding blocks, whatever backs it. The verdict also groups blocking findings
+by their `evidence.kind` (test, rule, judgement, or unstated for reports without it) so a human
+can see which are proven defects and which are a reviewer's opinion.
 
 Prints one JSON verdict. Exit 0 = pass (and merged, with --merge), 1 = fail, 2 = error.
 Uses the GitHub REST API through `gh api` (GraphQL is not available in Claude Code sessions).
@@ -28,8 +32,9 @@ import sys
 from pathlib import Path
 
 REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
-BLOCKING_LABELS = {"hold", "hands-off", "needs-owner"}
+BLOCKING_LABELS = {"hold", "hands-off", "needs-owner", "needs-redesign"}
 BLOCKING_SEVERITIES = {"CRITICAL", "HIGH"}
+EVIDENCE_KINDS = ("test", "rule", "judgement")
 OK_CONCLUSIONS = {"success", "skipped", "neutral"}
 # The gate never auto-merges a change to the machinery that decides merges.
 PROTECTED_PREFIXES = (".github/", ".claude/", "tools/pr-graph/")
@@ -67,11 +72,34 @@ def check_review_shape(review):
         for i, f in enumerate(review["findings"]):
             if not isinstance(f, dict) or f.get("severity") not in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
                 problems.append(f"finding {i} has no valid severity")
+            elif "evidence" in f and not valid_evidence(f["evidence"]):
+                problems.append(f"finding {i} has malformed `evidence` (needs kind test, rule or judgement, and a detail)")
     inconclusive = review.get("inconclusive", [])
     if not isinstance(inconclusive, list) or not all(
             isinstance(i, dict) and isinstance(i.get("id"), str) for i in inconclusive):
         problems.append("review `inconclusive` must be a list of objects with an `id`")
     return problems
+
+
+def valid_evidence(evidence):
+    return (isinstance(evidence, dict) and evidence.get("kind") in EVIDENCE_KINDS
+            and isinstance(evidence.get("detail"), str) and bool(evidence["detail"].strip()))
+
+
+def evidence_kind(finding):
+    """What backs a finding: test, rule or judgement. Reports from before evidence existed say unstated."""
+    evidence = finding.get("evidence") if isinstance(finding, dict) else None
+    return evidence["kind"] if valid_evidence(evidence) else "unstated"
+
+
+def blocking_by_evidence(review):
+    """Blocking finding IDs grouped by what backs them. Reported only; it never changes pass or fail."""
+    groups = {kind: [] for kind in (*EVIDENCE_KINDS, "unstated")}
+    if isinstance(review, dict) and isinstance(review.get("findings"), list):
+        for f in review["findings"]:
+            if isinstance(f, dict) and f.get("severity") in BLOCKING_SEVERITIES:
+                groups[evidence_kind(f)].append(f.get("id", "?"))
+    return {kind: ids for kind, ids in groups.items() if ids}
 
 
 def is_protected(path):
@@ -86,8 +114,9 @@ def evaluate(state, review, required_checks=("check",)):
       files_listed / files_expected: how many changed files GitHub listed vs. says the PR has
       mergeable: True, False or None (GitHub still computing)
       checks: [{"name", "status", "conclusion"}]
-    Returns {"pass": bool, "reasons": [...], "draft": bool, "inconclusive": [ids]}.
-    Inconclusive IDs never affect "pass"; they are passed through for the run summary.
+    Returns {"pass": bool, "reasons": [...], "draft": bool, "inconclusive": [ids],
+             "blocking_evidence": {kind: [ids]}}.
+    Inconclusive IDs and the evidence grouping never affect "pass"; they are for the run summary.
     """
     reasons = list(check_review_shape(review))
     if not reasons:
@@ -150,7 +179,7 @@ def evaluate(state, review, required_checks=("check",)):
         inconclusive = [i["id"] for i in review["inconclusive"]
                         if isinstance(i, dict) and isinstance(i.get("id"), str)]
     return {"pass": not reasons, "reasons": reasons, "draft": bool(state["draft"]),
-            "inconclusive": inconclusive}
+            "inconclusive": inconclusive, "blocking_evidence": blocking_by_evidence(review)}
 
 
 def cli(*args):
@@ -179,22 +208,34 @@ def paged(path):
         page += 1
 
 
-def required_checks(repo, base_sha):
-    """Read policy from the target's reviewed base, even for a remote --repo."""
+def read_policy(repo, base_sha):
+    """Read `.github/pr-graph.json` from the target's reviewed base, even for a remote --repo.
+
+    Returns {} when the base has no policy file. Only the base commit is read, so a PR can't
+    change the policy that judges it.
+    """
     root = gh(f"repos/{repo}/git/trees/{base_sha}")
     if root.get("truncated"):
         raise GateError("cannot inspect complete repository root")
     folder = next((item for item in root["tree"] if item["path"] == ".github"), None)
     if folder is None:
-        return ["check"]
+        return {}
     entries = gh(f"repos/{repo}/git/trees/{folder['sha']}")
     if entries.get("truncated"):
         raise GateError("cannot inspect complete .github directory")
     config = next((item for item in entries["tree"] if item["path"] == "pr-graph.json"), None)
     if config is None:
-        return ["check"]
+        return {}
     blob = gh(f"repos/{repo}/git/blobs/{config['sha']}")
-    names = json.loads(base64.b64decode(blob["content"]))["required_checks"]
+    policy = json.loads(base64.b64decode(blob["content"]))
+    if not isinstance(policy, dict):
+        raise GateError(".github/pr-graph.json must be a JSON object")
+    return policy
+
+
+def required_checks(repo, base_sha):
+    """The required checks named in the base's policy, or `check` when it names none."""
+    names = read_policy(repo, base_sha).get("required_checks", ["check"])
     if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.strip() for n in names):
         raise GateError("required_checks must be a nonempty list of check names")
     return names

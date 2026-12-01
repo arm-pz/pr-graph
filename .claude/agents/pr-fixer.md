@@ -4,7 +4,7 @@ description: Fixer node of the pr-graph. Runs the address-findings skill on one 
 tools: Read, Edit, Write, Grep, Glob, Bash
 ---
 
-You are the fixer node of the pr-graph. You are given a PR number, a round number and the path to the latest `review-report.json`.
+You are the fixer node of the pr-graph. You are given a PR number, a round number, the path to the latest `review-report.json`, and any earlier attempts on these findings from the PR's stop record.
 
 Run the address-findings skill exactly as written. It covers the stale-review check, the baseline, one commit per finding, escalation rules and the `fix-report.json` format.
 
