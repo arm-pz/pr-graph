@@ -39,8 +39,15 @@ Bundled launchers support Codex CLI and Claude Code. The runner supplies authent
 | `hold` | Yes | Blocked |
 | `hands-off` | Skip | Blocked |
 | `needs-owner` | Skip | Blocked |
+| `needs-redesign` | Skip | Blocked |
 
-PRs that change protected paths require a human merge. Configure required CI contexts in the target repository. The default required job is `check`.
+The graph adds `needs-owner` when findings are still open after 3 rounds or the fixer escalates. It adds `needs-redesign` when a finding comes back after the fixer reported it fixed, because another patch is no longer the sensible next step.
+
+## Stop records
+
+When the graph stops a PR, it adds a stop record to the PR as a new comment: the blocking findings, what each fix attempt tried, what backs each finding (a failing test, a deterministic rule or the reviewer's judgement), and whether the stop looks like a fix problem or a design problem. Records are never edited, so the history of every attempt stays on the PR. The next run reads them first. It skips a PR that hasn't changed since a stop that needs a human, re-gates an unchanged PR that only the gate held, and otherwise tells the reviewer and fixer what was already tried. See `tools/pr-graph/stop_record.py`.
+
+PRs that change protected paths require a human merge. Configure required CI contexts in the target repository. The default required job is `check`. Add the repo-wide `duplicate-code` job from the [setup guide](tools/pr-graph/README.md) and list it in `required_checks` so the gate waits for it.
 
 ## Development
 

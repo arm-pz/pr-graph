@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skillsmith.tech/schemas/stop-record.schema.json",
+  "title": "PR graph stop record",
+  "description": "Why the graph stopped a PR, written by stop_record.py and added to the PR as a new comment (base64 JSON on a `<!-- pr-graph:stop-record@1 ... -->` line). Append-only: a later stop adds a new record and never edits an earlier one. The next run reads the records before reviewing.",
+  "type": "object",
+  "required": [
+    "schema",
+    "repository",
+    "pr",
+    "run_id",
+    "stopped_at",
+    "head_sha",
+    "base_ref",
+    "base_sha",
+    "round",
+    "reason",
+    "diagnosis",
+    "diagnosis_note",
+    "findings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "pr-graph/stop-record@1"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"
+    },
+    "pr": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stopped_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "base_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "reason": {
+      "enum": [
+        "recurring_finding",
+        "round_limit",
+        "escalated",
+        "gate_held"
+      ],
+      "description": "recurring_finding: a finding came back after the fixer reported it fixed. round_limit: findings still open after round 3. escalated: the fixer escalated. gate_held: the merge gate held it."
+    },
+    "diagnosis": {
+      "enum": [
+        "design",
+        "fix",
+        "external"
+      ],
+      "description": "design: another patch is unlikely to help. fix: the approach may hold with a better patch. external: labels, CI, conflicts or protected paths."
+    },
+    "diagnosis_note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "findings": {
+      "type": "array",
+      "description": "One entry per CRITICAL or HIGH finding seen in the run, followed across rounds.",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "ids",
+          "severity",
+          "file",
+          "finding",
+          "attempts",
+          "returned",
+          "open"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Reviewer IDs with their round, e.g. H1@1, H2@2."
+          },
+          "severity": {
+            "enum": [
+              "CRITICAL",
+              "HIGH"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "finding": {
+            "type": "string"
+          },
+          "evidence": {
+            "enum": [
+              "test",
+              "rule",
+              "judgement",
+              "unstated"
+            ]
+          },
+          "evidence_detail": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "round",
+                "status",
+                "note"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "round": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "status": {
+                  "enum": [
+                    "fixed",
+                    "wont_fix",
+                    "escalate"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "commit": {
+                  "type": "string"
+                },
+                "approach": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "returned": {
+            "type": "boolean",
+            "description": "It came back after an attempt reported it fixed."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Still present in the last review of the run."
+          }
+        }
+      }
+    },
+    "gate_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review": {
+      "description": "For gate_held only: the passing review-report.json for this head and base, so an unchanged PR can be re-gated without a new review.",
+      "type": "object"
+    }
+  }
+}
