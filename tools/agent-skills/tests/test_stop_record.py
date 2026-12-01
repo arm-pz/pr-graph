@@ -149,6 +149,17 @@ class CommentRoundTripTest(unittest.TestCase):
         records = stop_record.parse_comments([comment(entry)], REPO, 7, {"arm-pz"})
         self.assertEqual(records, [entry])
 
+    def test_huge_record_still_fits_in_one_comment(self):
+        many = [finding(f"H{i}", "x" * 2000, file=f"f{i}.py") for i in range(1, 60)]
+        r1 = review(1, HEAD1, many)
+        entry = stop_record.build_entry(repository=REPO, pr=7, run_id="r", reason="round_limit",
+                                        reviews=[r1], fixes=[fix(1, [(f"H{i}", "fixed") for i in range(1, 60)])])
+        small = stop_record.fit_for_comment(entry)
+        self.assertLessEqual(len(stop_record.render_comment(small)), stop_record.COMMENT_LIMIT)
+        self.assertEqual([f["key"] for f in small["findings"]], [f["key"] for f in entry["findings"]])
+        parsed = stop_record.parse_comments([comment(small)], REPO, 7, {"arm-pz"})
+        self.assertEqual(len(parsed), 1)
+
     def test_untrusted_author_is_ignored(self):
         records = stop_record.parse_comments([comment(self.entry(), login="drive-by")], REPO, 7, {"arm-pz"})
         self.assertEqual(records, [])

@@ -236,6 +236,29 @@ def cell(text, limit=140):
     return text.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
 
 
+COMMENT_LIMIT = 60000  # GitHub refuses comments over 65,536 characters
+
+
+def fit_for_comment(entry):
+    """Shrink a record that would overflow a GitHub comment: drop the reusable review first
+    (the next run then reviews again), then shorten free text. Keys and attempts always stay."""
+    if len(render_comment(entry)) <= COMMENT_LIMIT:
+        return entry
+    entry = {k: v for k, v in entry.items() if k != "review"}
+    for limit in (300, 120, 40):
+        if len(render_comment(entry)) <= COMMENT_LIMIT:
+            break
+        entry = json.loads(json.dumps(entry))
+        for f in entry["findings"]:
+            f["finding"] = f["finding"][:limit]
+            f.pop("evidence_detail", None)
+            for a in f["attempts"]:
+                a["note"] = a["note"][:limit]
+                if "approach" in a:
+                    a["approach"] = a["approach"][:limit]
+    return entry
+
+
 def render_comment(entry):
     """The PR comment: a short human summary, then the machine record on one marker line."""
     lines = [
@@ -374,7 +397,9 @@ def cmd_returned(args):
 def cmd_write(args):
     repo = target_repo(args.repo)
     reviews = sorted((load_json(p) for p in args.reviews), key=lambda r: r.get("round", 0))
-    fixes = [load_json(p) for p in args.fixes or ()]
+    # A run that stopped before its fixer ran has no fix report for that round; a shell glob that
+    # matched nothing arrives as its own pattern. Neither is an error.
+    fixes = [load_json(p) for p in args.fixes or () if Path(p).is_file()]
     entry = build_entry(repository=repo, pr=args.pr, run_id=args.run_id, reason=args.reason,
                         reviews=reviews, fixes=fixes, gate=load_json(args.gate) if args.gate else None,
                         diagnosis=args.diagnosis, note=args.note)
@@ -387,7 +412,7 @@ def cmd_write(args):
         if repeats_last_hold(entry, load_json(args.plan) if args.plan else {}):
             result["skipped_post"] = "same head and base as the last gate hold; no new comment"
         else:
-            body = render_comment(entry)
+            body = render_comment(fit_for_comment(entry))
             posted = gh(f"repos/{repo}/issues/{args.pr}/comments", method="POST", fields={"body": body})
             result.update(posted=True, comment=posted.get("html_url"))
     print(json.dumps(result, indent=2))
