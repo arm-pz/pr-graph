@@ -1,7 +1,6 @@
 """Tests for the PR graph's repo-wide duplicate-code check (tools/pr-graph/dup_check.py)."""
 import io
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pr-graph"))
 import dup_check
+from gitrepo import GitRepoMixin
 
 HELPER = '''def mask_token(value):
     """Hide all but the last four characters."""
@@ -74,27 +74,16 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(dup_check.added_lines(diff), {"x.py": {4, 5, 12}})
 
 
-class GitTest(unittest.TestCase):
+class GitTest(GitRepoMixin, unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        self.dir = holder.name
-        self.git("init", "-q")
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
+        self.init_repo(holder.name)
         self.write("lib/helpers.py", HELPER)
         self.write("README.md", HELPER)  # not code by default, never scanned
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD").strip()
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.dir, *args], check=True, capture_output=True, text=True).stdout
-
-    def write(self, name, text):
-        path = Path(self.dir, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
     def commit(self, files):
         for name, text in files.items():

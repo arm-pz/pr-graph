@@ -35,6 +35,8 @@ import subprocess
 import sys
 import tempfile
 
+from dup_check import added_lines  # same diff parsing; both scripts ship together
+
 DEFAULTS = {
     "lint": True,
     # bare except, mutable default, return/break in finally, unused variable, redefinition,
@@ -47,7 +49,6 @@ DEFAULTS = {
 MAX_FILE_BYTES = 1_000_000
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 RULE = re.compile(r"^[A-Z]{1,4}[0-9]{1,4}$")
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 # gitleaks' own rules, with nothing the PR can add or allow-list.
 TRUSTED_GITLEAKS_CONFIG = '[extend]\nuseDefault = true\n'
 
@@ -61,28 +62,6 @@ def git(repo_dir, *args):
     if out.returncode:
         raise PrePassError(f"git {' '.join(args)} failed: {out.stderr.decode(errors='replace').strip()}")
     return out.stdout
-
-
-def added_lines(diff_text):
-    """{path: set(added line numbers at head)} from a `git diff --unified=0` patch."""
-    added, path, line = {}, None, 0
-    for raw in diff_text.splitlines():
-        if raw.startswith("+++ "):
-            target = raw[4:]
-            path = target[2:] if target.startswith("b/") else None
-            continue
-        match = HUNK.match(raw)
-        if match:
-            line = int(match.group(1))
-            continue
-        if path is None or raw.startswith(("--- ", "\\")):
-            continue
-        if raw.startswith("+"):
-            added.setdefault(path, set()).add(line)
-            line += 1
-        elif raw.startswith(" "):
-            line += 1
-    return added
 
 
 def wanted(path, settings):

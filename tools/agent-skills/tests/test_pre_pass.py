@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import textwrap
@@ -20,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pr-graph"))
 import pre_pass
+from gitrepo import GitRepoMixin
 
 FAKE_GITLEAKS = textwrap.dedent('''\
     #!/usr/bin/env python3
@@ -83,13 +83,13 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(pre_pass.outcome(unchecked), 2)
 
 
-class GitTest(unittest.TestCase):
+class GitTest(GitRepoMixin, unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        self.dir = os.path.join(holder.name, "repo")
+        repo = os.path.join(holder.name, "repo")
         self.bin = os.path.join(holder.name, "bin")
-        os.makedirs(self.dir)
+        os.makedirs(repo)
         os.makedirs(self.bin)
         fake = os.path.join(self.bin, "gitleaks")
         Path(fake).write_text(FAKE_GITLEAKS)
@@ -99,21 +99,11 @@ class GitTest(unittest.TestCase):
         env = patch.dict(os.environ, {"PATH": path, "FAKE_GITLEAKS_ARGS": self.args_file})
         env.start()
         self.addCleanup(env.stop)
-        self.git("init", "-q")
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
+        self.init_repo(repo)
         self.write("app/__init__.py", "")
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD").strip()
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.dir, *args], check=True, capture_output=True, text=True).stdout
-
-    def write(self, name, text):
-        path = Path(self.dir, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
     def commit(self, files, remove=()):
         for name, text in files.items():
