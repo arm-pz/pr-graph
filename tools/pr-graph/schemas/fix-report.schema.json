@@ -22,7 +22,8 @@
           "id": {"type": "string", "pattern": "^[CHML][0-9]+$"},
           "status": {"enum": ["fixed", "wont_fix", "escalate"]},
           "commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$"},
-          "note": {"type": "string", "minLength": 1}
+          "note": {"type": "string", "minLength": 1},
+          "approach": {"type": "string", "minLength": 1, "description": "One line on what this attempt changed (fixed) or checked (wont_fix, escalate). The stop record keeps it so a later run doesn't repeat an approach that failed."}
         }
       }
     }

@@ -21,7 +21,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "severity", "file", "line", "finding"],
+        "required": ["id", "severity", "file", "line", "finding", "evidence"],
         "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "pattern": "^[CHML][0-9]+$", "description": "consistent-code-review's own ID, e.g. H1."},
@@ -30,7 +30,18 @@
           "line": {"type": ["integer", "null"], "minimum": 1},
           "finding": {"type": "string"},
           "suggested_fix": {"type": "string"},
-          "prior_id": {"type": ["string", "null"], "description": "On a re-review: the earlier round's ID this finding continues, if any."}
+          "prior_id": {"type": ["string", "null"], "description": "On a re-review: the earlier round's ID this finding continues, if any."},
+          "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,60}$", "description": "A short stable name for the problem, e.g. token-logged-unmasked. IDs restart every round; the key doesn't. Reuse the key of a known finding from the stop record when this is the same problem."},
+          "evidence": {
+            "type": "object",
+            "required": ["kind", "detail"],
+            "additionalProperties": false,
+            "description": "What backs the finding. The gate blocks on every CRITICAL or HIGH finding whatever its evidence, and reports blocking findings grouped by kind.",
+            "properties": {
+              "kind": {"enum": ["test", "rule", "judgement"], "description": "test: a test or command that fails at this head. rule: a deterministic check fired, such as a linter rule or dup_check.py. judgement: the reviewer's reading of the code."},
+              "detail": {"type": "string", "minLength": 1, "description": "The failing test or command and its output line, the rule and where it fired, or the reasoning in one or two sentences."}
+            }
+          }
         }
       }
     },

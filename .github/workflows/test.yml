@@ -12,3 +12,20 @@ jobs:
           python-version: '3.11'
       - run: python -m unittest discover -s tools/agent-skills/tests
       - run: bash -n adapters/claude && bash -n adapters/codex
+  # Repo-wide duplicate-code check. The reviewer only sees the diff, so this looks for new code
+  # that copies something already in the repository. `.github/pr-graph.json` makes it required.
+  duplicate-code:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python tools/pr-graph/dup_check.py --base "$BASE" --head "$HEAD" --format github

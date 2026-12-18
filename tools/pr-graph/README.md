@@ -14,7 +14,56 @@ The default required CI check is `check`. For other names, commit a policy on th
 {"required_checks": ["build", "unit tests"]}
 ```
 
-Create the target’s `hold`, `hands-off` and `needs-owner` labels during adoption. Use the exact job or status context names in the policy. Missing required results block merging. The gate checks all observed runs and statuses, including when working remotely with `--repo OWNER/REPO`. The report must identify the same base repository, PR, head SHA, base branch and base SHA. Regenerate legacy reports before using the portable gate.
+Create the target’s `hold`, `hands-off`, `needs-owner` and `needs-redesign` labels during adoption. Use the exact job or status context names in the policy. Missing required results block merging. The gate checks all observed runs and statuses, including when working remotely with `--repo OWNER/REPO`. The report must identify the same base repository, PR, head SHA, base branch and base SHA. Regenerate legacy reports before using the portable gate.
+
+### Policy keys
+
+All keys in `.github/pr-graph.json` are read from the PR's base commit, so a PR can't change the rules that judge it.
+
+```json
+{
+  "required_checks": ["check", "duplicate-code"],
+  "record_authors": ["your-graph-app[bot]"],
+  "duplicate_code": {"min_lines": 6, "exclude": ["vendor/*"], "fail": true}
+}
+```
+
+- `required_checks`: CI jobs or status contexts the gate waits for. Default `["check"]`.
+- `record_authors`: GitHub logins whose stop records the graph trusts, besides the login `gh` is signed in as. A GitHub App installation token has no user login, so list the app's bot login here when the graph runs in Actions. Records from anyone else are ignored.
+- `duplicate_code`: settings for `dup_check.py`. `min_lines` is the smallest copied block it reports (at least 3). `include` and `exclude` are filename globs. `fail: false` reports duplicates as warnings without failing the job, for a trial period.
+
+### Stop records
+
+When a PR stops, `stop_record.py write --post` adds one comment to it with a short summary and the machine record on a `<!-- pr-graph:stop-record@1 ... -->` line. Each stop adds a new comment; none is ever edited. The schema is `schemas/stop-record.schema.json`. Before reviewing, the next run calls `stop_record.py plan`, which reads only records by trusted authors and returns `skip`, `gate` or `review` with the known findings and their attempts. A record can only make the graph do less work or stop sooner. The gate still checks everything itself, including a review reused from a gate hold.
+
+### Duplicate-code check
+
+The reviewer reads the diff, so it can't see a helper that already exists elsewhere. `dup_check.py` reads the whole repository at the PR head through git and reports new code that copies existing code. Add this job to the target's PR workflow and list `duplicate-code` in `required_checks`:
+
+```yaml
+  duplicate-code:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: arm-pz/pr-graph
+          ref: PINNED_SHA
+          path: .pr-graph-dist
+          persist-credentials: false
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 .pr-graph-dist/tools/pr-graph/dup_check.py --base "$BASE" --head "$HEAD" --format github
+```
+
+It only reads files and never runs PR code. The reviewer also runs it and turns real reuse misses into findings backed by the `rule` evidence kind.
 
 ### GitHub Actions integration
 

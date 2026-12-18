@@ -77,6 +77,18 @@ KNOWN_BAD = {
     "hold and hands-off together": (with_(good_state(), labels=["hold", "hands-off"]), good_review()),
     "mixed-case hands-off": (with_(good_state(), labels=["Hands-Off"]), good_review()),
     "labelled needs-owner (loop cap hit)": (with_(good_state(), labels=["needs-owner"]), good_review()),
+    "labelled needs-redesign (finding came back after a fix)": (
+        with_(good_state(), labels=["needs-redesign"]), good_review()),
+    "malformed evidence (unknown kind)": (good_state(), with_(good_review(), findings=[
+        {"id": "M1", "severity": "MEDIUM", "file": "a", "line": 1, "finding": "x",
+         "evidence": {"kind": "vibes", "detail": "trust me"}}])),
+    "malformed evidence (no detail)": (good_state(), with_(good_review(), findings=[
+        {"id": "M1", "severity": "MEDIUM", "file": "a", "line": 1, "finding": "x",
+         "evidence": {"kind": "test", "detail": " "}}])),
+    # Evidence is reported, never a way around blocking: an opinion-only HIGH still blocks.
+    "judgement-only HIGH finding": (good_state(), with_(good_review(), verdict="fail", findings=[
+        {"id": "H1", "severity": "HIGH", "file": "a", "line": 1, "finding": "x",
+         "evidence": {"kind": "judgement", "detail": "reads as racy"}}])),
     "changes a workflow file": (with_(good_state(), files=[".github/workflows/publish.yml"]), good_review()),
     "changes the gate itself": (with_(good_state(), files=["tools/pr-graph/merge_gate.py"]), good_review()),
     "changes CLAUDE.md rules": (with_(good_state(), files=["CLAUDE.md"]), good_review()),
@@ -117,6 +129,31 @@ class MergeGateTest(unittest.TestCase):
             self.assertEqual(request.call_args_list[0].args, (f"repos/example/target/git/trees/{OLD}",))
         with patch.object(merge_gate, "gh", return_value={"tree": []}):
             self.assertEqual(merge_gate.required_checks("example/target", OLD), ["check"])
+
+    def test_policy_without_required_checks_keeps_the_default(self):
+        root = {"tree": [{"path": ".github", "sha": "folder"}]}
+        directory = {"tree": [{"path": "pr-graph.json", "sha": "policy"}]}
+        blob = {"content": base64.b64encode(b'{"record_authors":["graph-app[bot]"]}').decode()}
+        with patch.object(merge_gate, "gh", side_effect=[root, directory, blob]):
+            self.assertEqual(merge_gate.required_checks("example/target", OLD), ["check"])
+        bad = {"content": base64.b64encode(b'{"required_checks":[]}').decode()}
+        with patch.object(merge_gate, "gh", side_effect=[root, directory, bad]):
+            with self.assertRaises(merge_gate.GateError):
+                merge_gate.required_checks("example/target", OLD)
+
+    def test_blocking_findings_are_grouped_by_evidence(self):
+        review = with_(good_review(), verdict="fail", findings=[
+            {"id": "H1", "severity": "HIGH", "file": "a", "line": 1, "finding": "x",
+             "evidence": {"kind": "test", "detail": "test_mask fails"}},
+            {"id": "H2", "severity": "HIGH", "file": "a", "line": 2, "finding": "y",
+             "evidence": {"kind": "judgement", "detail": "naming hides intent"}},
+            {"id": "C1", "severity": "CRITICAL", "file": "a", "line": 3, "finding": "z"},
+            {"id": "M1", "severity": "MEDIUM", "file": "a", "line": 4, "finding": "w",
+             "evidence": {"kind": "rule", "detail": "ruff E501"}}])
+        verdict = merge_gate.evaluate(good_state(), review)
+        self.assertFalse(verdict["pass"])
+        self.assertEqual(verdict["blocking_evidence"], {"test": ["H1"], "judgement": ["H2"], "unstated": ["C1"]})
+        self.assertEqual(merge_gate.evaluate(good_state(), good_review())["blocking_evidence"], {})
 
     def test_project_specific_checks(self):
         state = with_(good_state(), checks=[{"name": "build", "status": "completed", "conclusion": "success"}],
