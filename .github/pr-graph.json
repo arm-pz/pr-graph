@@ -1,1 +1,1 @@
-{"required_checks": ["check", "duplicate-code"]}
+{"required_checks": ["check", "duplicate-code", "pre-pass"]}
