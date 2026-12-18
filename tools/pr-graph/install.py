@@ -13,6 +13,7 @@ FILES = (
     "tools/pr-graph/merge_gate.py",
     "tools/pr-graph/stop_record.py",
     "tools/pr-graph/dup_check.py",
+    "tools/pr-graph/pre_pass.py",
     "tools/pr-graph/schemas/review-report.schema.json",
     "tools/pr-graph/schemas/fix-report.schema.json",
     "tools/pr-graph/schemas/stop-record.schema.json",

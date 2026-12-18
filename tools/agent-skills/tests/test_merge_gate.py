@@ -161,6 +161,20 @@ class MergeGateTest(unittest.TestCase):
         self.assertTrue(merge_gate.evaluate(state, good_review(), ["build", "lint"])["pass"])
         self.assertFalse(merge_gate.evaluate(state, good_review(), ["build", "test"])["pass"])
 
+    def test_passing_review_cannot_override_the_pre_pass(self):
+        # Issue #3: a secret found by the pre-pass blocks even when the model review passes,
+        # and a pre-pass that is missing or still running is never treated as clean.
+        required = ["check", "pre-pass"]
+        ok = {"name": "pre-pass", "status": "completed", "conclusion": "success"}
+        base = good_state()["checks"]
+        self.assertTrue(merge_gate.evaluate(with_(good_state(), checks=base + [ok]), good_review(), required)["pass"])
+        for pre_pass in ({"name": "pre-pass", "status": "completed", "conclusion": "failure"},
+                         {"name": "pre-pass", "status": "in_progress", "conclusion": None},
+                         None):
+            state = with_(good_state(), checks=base + ([pre_pass] if pre_pass else []))
+            verdict = merge_gate.evaluate(state, good_review(), required)
+            self.assertFalse(verdict["pass"], pre_pass)
+
     def test_distribution_adapter_changes_need_a_human(self):
         repo = "arm-pz/pr-graph"
         state = with_(good_state(), repository=repo, files=["adapters/codex"])

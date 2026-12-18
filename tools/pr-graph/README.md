@@ -65,6 +65,56 @@ The reviewer reads the diff, so it can't see a helper that already exists elsewh
 
 It only reads files and never runs PR code. The reviewer also runs it and turns real reuse misses into findings backed by the `rule` evidence kind.
 
+### Pre-pass
+
+`pre_pass.py` runs before any model reads the PR and spends no tokens. gitleaks scans every commit in `base..head`, so a key that a later commit deletes still counts. ruff checks the lines the PR adds in Python files. Both run with trusted settings: the PR's `.gitleaks.toml`, `.gitleaksignore`, `gitleaks:allow` comments, ruff config and `noqa` comments are ignored. Output names the rule, file, line and commit, never the secret.
+
+A secret fails the check. Lint is advisory by default. A missing or failed gitleaks run exits 2, so the gate sees a failed check, not a clean one. Settings come from the base commit:
+
+```json
+{"pre_pass": {"lint": true, "lint_rules": ["E722", "B006", "B012", "F841", "F811", "C901", "PLR0915"], "blocking_rules": []}}
+```
+
+- `lint`: run ruff. The secret scan can't be turned off.
+- `lint_rules`: ruff rules to report on new lines.
+- `blocking_rules`: rules from `lint_rules` that fail the check. Try a rule as advisory on real PRs before making it block.
+- `include` and `exclude`: filename globs for the lint step.
+
+Add this job to the target's PR workflow and list `pre-pass` in `required_checks`:
+
+```yaml
+  pre-pass:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: arm-pz/pr-graph
+          ref: PINNED_SHA
+          path: .pr-graph-dist
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.21.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          python3 -m pip install ruff==0.16.9
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 .pr-graph-dist/tools/pr-graph/pre_pass.py --base "$BASE" --head "$HEAD" --format github
+```
+
+It reads files through git and never runs PR code. The reviewer reads its JSON output and doesn't repeat its hits.
+
 ### GitHub Actions integration
 
 A trusted manual or scheduled default-branch workflow may call the shared merge gate after its agent review job produces the JSON report. The workflow loads gate code from the pinned PR Graph release. The caller controls the schedule, runner for the agent nodes and permissions. Use the following job in that workflow, replacing `PINNED_SHA` with a revision containing this workflow:
